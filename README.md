@@ -1,6 +1,6 @@
 # Relay V2 · Network operations
 
-[**Open the interactive case**](https://relay-ops-demo-cv.greatgame256.chatgpt.site/?v=2) · [Download for offline use](https://github.com/caiovitor2006-gif/relay-operations-demo/archive/refs/heads/main.zip) · [Browse V1](https://github.com/caiovitor2006-gif/relay-operations-demo/tree/806de3ca0af0b2283c7e509d76410ea4ca460e10)
+[**Open the interactive case**](https://relay-ops-demo-cv.greatgame256.chatgpt.site/?v=2.1) · [Download for offline use](https://github.com/caiovitor2006-gif/relay-operations-demo/archive/refs/heads/main.zip) · [Browse V1](https://github.com/caiovitor2006-gif/relay-operations-demo/tree/806de3ca0af0b2283c7e509d76410ea4ca460e10)
 
 **Can we launch a customer on October 1 and bill them correctly?** Relay follows a fictional US expansion from the first capacity request to the final bank receipt. You make the decisions for one contract across Procurement, Partnerships and Finance.
 

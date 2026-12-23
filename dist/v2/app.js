@@ -158,7 +158,7 @@ function billing(){
  const items=[['US ISP · 15,000 × $1.80',usd(v.ips)],['Residential · 10,000 GB',usd(contract.includedUSD)]];
  if(s.bill)items.push(['Recorded usage',n(v.usage)+' GB'],['Rollover applied',fixed?'2,000 GB':'0 GB'],['Overage · $3/GB',usd((fixed?v.over:v.billedGB)*3)]);
  items.push([s.bill?'Invoice total':'Planned recurring fees',usd(s.bill===1?v.original:v.corrected)]);
- if(s.bill>=2)items.push(['Excluded overcharge',usd(inv.variance)]);
+ if(s.bill>=2)items.push(['Excluded overcharge',usd(v.variance)]);
  if(s.bill>=3)items.push(['Open balance',usd(s.bill===5?0:v.corrected)]);
  return `<section class="two">${section('INV-204 · Atlas Finch',pairs(items),tag(['Preview','On hold','Corrected','Overdue','Promised','Paid'][s.bill],s.bill===5?'green':s.bill===1?'amber':'blue'))}
  ${section(['Service activation','Billing exception','Invoice approval','Review customer reply','Bank reconciliation','Case closed'][s.bill],action,btn('terms','Terms','link'),'action')}</section>

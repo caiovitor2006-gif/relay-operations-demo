@@ -132,3 +132,34 @@ for(const reserve of [3000,5000,7000]){
     });
   }
 }
+
+test('Every view renders throughout the case, including corrected and settled invoices',()=>{
+  const fs=require('node:fs');
+  const vm=require('node:vm');
+  const elements={};
+  const context=vm.createContext({
+    document:{
+      getElementById(id){return elements[id]??={innerHTML:''}},
+      addEventListener(){}
+    },
+    localStorage:{getItem(){return null}}
+  });
+  const render=vm.runInContext(['model.js','app.js'].map(file=>
+    fs.readFileSync(`${__dirname}/dist/v2/${file}`,'utf8')).join('\n')+
+    '\n(state,page)=>{s=state;view=page;draw();return $("main").innerHTML}',context);
+  const s=initial();
+  for(const item of [null,...procure,...partner,...bill]){
+    if(item)run(s,item);
+    for(let page=0;page<=4;page++){
+      const html=render(s,page);
+      assert.match(html,/<h1>/);
+      assert.doesNotMatch(html,/undefined|NaN/);
+      if(page===3&&s.bill>=2){
+        assert.match(html,/Excluded overcharge/);
+        assert.match(html,/\$4,500/);
+        assert.match(html,/\$57,000/);
+      }
+      if(page===3&&s.bill===5)assert.match(html,/Case closed/);
+    }
+  }
+});

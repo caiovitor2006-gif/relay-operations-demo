@@ -1,111 +1,169 @@
-// Fixed business date keeps the interview scenario reproducible, even offline.
-const kinds = ['Collections', 'SDK partners', 'ISP capacity', 'Sales data'];
-const teams = ['Finance', 'Partnerships', 'Procurement', 'Sales Ops'];
-const evidence = ['Partner paperwork', 'SDK test build', 'Opt-in copy and links', 'Opt-out test'];
-const money = n => '$' + n.toLocaleString('en-US');
-const dateAt = days => new Date(Date.UTC(2026, 8, 24 + days)).toLocaleDateString('en-US', {month:'short',day:'numeric', timeZone:'UTC'});
+'use strict';
+
+// Scenario inputs, not production metrics. All prices are integer USD or cents.
+const contract = {
+  customer:'Atlas Finch', ref:'AF-204', service:'October 2026',
+  pool:50000, committed:42000, newIPs:15000, deliveryDays:12, ipCents:180,
+  baseGB:10000, rollGB:2000, includedUSD:30000, extraUSD:3,
+  usage:[2450,3120,2780,3150], residentialFloor:360000, otherDevices:242000,
+};
 const offers = [
-  ['Birch Transit',38,7], ['Northline IP',42,2], ['Opal Networks',45,1]
+  {name:'Birch Transit', cents:35, yieldPct:80, days:7, max:22000, short:400},
+  {name:'Northline IP', cents:41, yieldPct:96, days:10, max:20000, short:200},
+  {name:'Opal Networks', cents:39, yieldPct:98, days:18, max:25000, short:100},
 ];
-const eligible = (r,i) => offers[i][2] <= r.limit;
-const cost = (r,i) => r.qty * offers[i][1] / 100;
-function sample() {
-  const invoice = (id,name,amount,age,priority,dispute=false) =>
-    ({id:'INV-'+id,name,amount,age,priority,dispute,kind:0});
-  const sdk = (id,name,checks,priority,monthly=false) =>
-    ({id:'SDK-'+id,name,checks,priority,monthly,kind:1});
-  const isp = (id,name,qty,limit,priority) =>
-    ({id:'REQ-'+id,name,qty,limit,priority,kind:2});
-  const deal = (id,name,field,old,value,reason,priority) =>
-    ({id:'CRM-'+id,name,field,old,value,reason,priority,kind:3});
-  const records = [
-    invoice(1042,'Orbit Atlas',6480,18,0),
-    sdk(218,'Pinewave Studio',[true,true,false,true],0),
-    isp(307,'Germany',5000,3,0),
-    invoice(1038,'Vale Metric',3900,25,0,true),
-    deal(512,'Ember Grid','Monthly value','$24,000','$2,000','Signed quote Q-87 lists $24,000 per year over 12 months.',1),
-    invoice(1051,'Bluepeak Labs',2780,9,1),
-    sdk(223,'Cedar Pixel',[true,false,false,false],1),
-    isp(311,'Netherlands',2000,8,1),
-    invoice(1056,'Glint Logic',3150,6,1),
-    sdk(209,'Echo Fern',[true,true,true,true],2,true),
-    deal(519,'Slope Kite','Account owner','Unassigned','Sales Ops','Handoff note H-16 assigns this account to Sales Ops.',2),
-    invoice(1061,'Kiteform',1930,2,2)
-  ];
-  records.forEach(r => { r.owner = r.kind === 0 ? 'Operations' : teams[r.kind]; });
-  return {records,log:[],runs:0};
+// The first receipt deliberately has the right customer and amount but the wrong invoice.
+const receipts=[
+  ['TX-917','Atlas Finch','INV-201',57000],
+  ['TX-918','Atlas Finch','INV-204',57000],
+  ['TX-919','North Elm','INV-209',61500],
+];
+function matchesReceipt(tx){
+  return receipts.some(([id,name,ref,amount])=>id===tx&&name===contract.customer&&
+    ref==='INV-204'&&amount===invoice().corrected);
 }
-function summary(db) {
-  const open=db.records.filter(r=>!r.done);
-  const counts=kinds.map((_,k)=>open.filter(r=>r.kind===k).length);
-  return {open, counts, urgent:open.filter(r=>!r.wait && !r.escalated && r.priority===0).length,
-    total:open.reduce((n,r)=>n+(r.amount||0),0),qty:open.reduce((n,r)=>n+(r.qty||0),0)};
+const builds=[
+  {id:'4.1',active:500000,rate:40},
+  {id:'4.2',active:510000,rate:12},
+  {id:'4.2.1',active:510000,rate:34}
+];
+const checks=['The screen explains IP and idle bandwidth use.',
+              'Users can decline before sharing starts.',
+              'Settings allow withdrawal after acceptance.'];
+const pipeline=[{name:'Tern Metric',days:30,ips:4000,p:75},
+                {name:'Nacre Labs',days:60,ips:8000,p:50},
+                {name:'Oak Signal',days:90,ips:10000,p:30}];
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const participants=b=>b.active*b.rate/100;
+const n=x=>x.toLocaleString('en-US');
+const usd=x=>'$'+n(x);
+function initial(){
+  return {reserve:5000,quote:1,order:0,sdk:0,verified:[false,false,false],
+          bill:0,history:[]};
 }
-function nextStep(r) {
-  if(r.done) return r.result;
-  if(r.escalated) return 'Finance review due today';
-  if(r.wait) return 'Check payment on Sep 26';
-  switch(r.kind){
-    case 0: return r.dispute?'Route disputed invoice':(r.draft!==undefined?'Review reminder':'Follow up on overdue invoice');
-    case 1: return r.monthly?'Monthly partner check-in':r.checks.every(Boolean)?'Review launch approval':r.checks[2]?'Verify onboarding evidence':'Verify opt-in evidence';
-    case 2: return 'Compare '+r.qty.toLocaleString('en-US')+' IPs';
-    case 3: return 'Correct '+r.field.toLowerCase();
+function demand(s){
+  return contract.committed+contract.newIPs+s.reserve;
+}
+function quote(s,index=s.quote){
+  const o=offers[index];
+  const need=demand(s)-contract.pool;
+  // Round up to full lots, including the cost of unusable units.
+  const quantity=Math.ceil(need/o.yieldPct)*100;
+  const expected=quantity*o.yieldPct/100;
+  const monthly=quantity*o.cents/100;
+  const late=o.days>contract.deliveryDays;
+  return {...o,quantity,expected,monthly,need,late,
+    unit:monthly/expected,eligible:!late&&quantity<=o.max,
+    first:expected-o.short};
+}
+function best(s){
+  return offers.map((_,i)=>i).filter(i=>quote(s,i).eligible)
+    .sort((a,b)=>quote(s,a).monthly-quote(s,b).monthly)[0];
+}
+function supply(s){
+  const q=quote(s);
+  const added=s.order===3?q.expected:s.order===2?q.first:0;
+  return {added,available:contract.pool+added,gap:Math.max(0,q.need-added)};
+}
+function forecast(s,day,mode){
+  const extras=day<30||mode==='Signed'?0:sum(pipeline.filter(p=>p.days<=day)
+    .map(p=>mode==='Maximum'?p.ips:p.ips*p.p/100));
+  return contract.committed+s.reserve+(day>=14?contract.newIPs:0)+extras;
+}
+function residential(s){
+  const observed=participants(builds[s.sdk>=2?2:1]);
+  const counted=s.sdk===3?observed:0;
+  return {observed,counted,lost:participants(builds[0])-observed,
+    available:contract.otherDevices+counted,
+    gap:Math.max(0,contract.residentialFloor-contract.otherDevices-counted)};
+}
+function invoice(usage=sum(contract.usage)){
+  const c=contract;
+  const ips=c.newIPs*c.ipCents/100;
+  const base=ips+c.includedUSD;
+  const over=Math.max(0,usage-c.baseGB-c.rollGB);
+  const billedGB=Math.max(0,usage-c.baseGB);
+  const original=base+billedGB*c.extraUSD;
+  const corrected=base+over*c.extraUSD;
+  return {usage,ips,over,billedGB,original,corrected,variance:original-corrected,
+          unused:Math.max(0,c.baseGB+c.rollGB-usage)};
+}
+function ready(s){
+  return s.order===3&&s.sdk===3&&!supply(s).gap&&!residential(s).gap;
+}
+function current(s){
+  return s.order!==3?1:s.sdk!==3?2:s.bill!==5?3:4;
+}
+function log(s,date,owner,action){
+  s.history.unshift({step:s.history.length+1,date,owner,action});
+}
+// Each transition owns its preconditions, including actions invoked outside the UI.
+function transition(s,a,v){
+  const q=quote(s),inv=invoice();
+  const add=(date,owner,action)=>{log(s,date,owner,action);return true};
+  switch(a){
+    case 'reserve':
+      if(s.order||![3000,5000,7000].includes(v)||v===s.reserve)return false;
+      s.reserve=v;s.quote=best(s);
+      return add('Sep 17','Planning',`Reserve target set to ${n(v)} IPs. Eligible quotes recalculated.`);
+    case 'quote':
+      if(s.order||!Number.isInteger(v)||!offers[v]||!quote(s,v).eligible||v===s.quote)return false;
+      s.quote=v;
+      return add('Sep 17','Procurement',`${offers[v].name} selected for review.`);
+    case 'order':
+      if(s.order||!q.eligible)return false;
+      s.order=1;
+      return add('Sep 17','Procurement',`PO-817 approved for ${n(q.quantity)} IPs from ${q.name} at ${usd(q.monthly)}/month.`);
+    case 'delivery':
+      if(s.order!==1)return false;
+      s.order=2;
+      return add(`Sep ${17+q.days}`,'Network QA',`${n(q.first)} IPs validated. ${n(q.short)} below the usable commitment.`);
+    case 'replace':
+      if(s.order!==2)return false;
+      s.order=3;
+      return add(`Sep ${18+q.days}`,'Network QA',`Warranty swap verified. ${n(q.expected)} usable IPs accepted at the original price.`);
+    case 'hold':
+      if(s.order!==3||s.sdk!==0)return false;
+      s.sdk=1;
+      return add('Sep 28','Partnerships','Pinewave 4.2 escalation logged. Requested disclosure, decline control and opt-out evidence.');
+    case 'patch':
+      if(s.sdk!==1)return false;
+      s.sdk=2;
+      return add('Sep 29','Partnerships','Build 4.2.1 and pilot results received. Capacity remains excluded pending review.');
+    case 'check':
+      if(s.sdk!==2||!Number.isInteger(v)||!checks[v])return false;
+      s.verified[v]=!s.verified[v];
+      return add('Sep 29','Partner QA',`${s.verified[v]?'Verified':'Reopened'} — ${checks[v]}`);
+    case 'release':
+      if(s.sdk!==2||!s.verified.every(Boolean)||supply(s).gap||
+         contract.otherDevices+participants(builds[2])<contract.residentialFloor)return false;
+      s.sdk=3;
+      return add('Sep 30','Partnerships','Build 4.2.1 approved. Both capacity requirements met. Next partner review Oct 30.');
+    case 'launch':
+      if(!ready(s)||s.bill!==0)return false;
+      s.bill=1;
+      add('Oct 1','Operations',`Activated ${n(contract.newIPs)} ISP allocations and the residential plan for ${contract.ref}.`);
+      add('Oct 30','Partnerships','Monthly review logged. 4.2.1 still deployed, consent unchanged and withdrawal test passed.');
+      return add('Oct 31','Billing',`Usage imported. INV-204 held for a ${usd(inv.variance)} discrepancy.`);
+    case 'credit':
+      if(s.bill!==1||v!==contract.rollGB)return false;
+      s.bill=2;
+      return add('Oct 31','Billing',`${n(v)} GB carryover restored. Removed ${usd(inv.variance)} of unsupported charges.`);
+    case 'issue':
+      if(s.bill!==2)return false;
+      s.bill=3;
+      add('Nov 1','Finance',`Issued corrected invoice for ${usd(inv.corrected)}. Due Nov 15.`);
+      return add('Nov 16','Collections','Received a customer reply about a planned transfer. Receipt unverified.');
+    case 'promise':
+      if(s.bill!==3)return false;
+      s.bill=4;
+      return add('Nov 16','Collections','Payment promised for Nov 18. Reminders paused pending bank reconciliation.');
+    case 'settle':
+      if(s.bill!==4||!matchesReceipt(v))return false;
+      s.bill=5;
+      return add('Nov 18','Finance',`Matched ${v} to INV-204 for ${usd(inv.corrected)}. Balance closed.`);
+    default:return false;
   }
 }
-function record(db,r,action) {
-  db.log.unshift({ref:r.id,name:r.name,action,owner:r.owner,step:db.log.length+1});
-}
-function finish(db,r,result) {
-  r.done=true; r.result=result; delete r.draft; delete r.wait; delete r.escalated;
-  record(db,r,result);
-}
-function draftFor(r) {
-  return `Hi ${r.name} team,
-
-Could you confirm the payment date for ${r.id} (${money(r.amount)}), due ${dateAt(-r.age)}? If you have already paid, please share the payment reference so we can match it.
-
-Thank you,
-Operations`;
-}
-function runCheck(db) {
-  let created=0,held=0,existing=0;
-  for(const r of db.records){
-    if(r.kind!==0||r.done) continue;
-    if(r.dispute||r.wait||r.escalated){held++;continue}
-    if(r.draft!==undefined){existing++;continue}
-    r.draft=draftFor(r); created++;
-    record(db,r,'Reminder drafted for review');
-  }
-  db.runs++;
-  const message=`${created} new drafts · ${existing} already prepared · ${held} on hold`;
-  record(db,{id:'RUN-'+db.runs,name:'Collections check',owner:'Operations'},message);
-  return message;
-}
-function apply(db,r,action,value) {
-  if(!r||r.done) return false;
-  if(r.kind===0) {
-    if(action==='paid') finish(db,r,'Payment confirmed');
-    else if(action==='promise'&&r.id==='INV-1042'&&!r.wait&&!r.escalated){
-      r.promise=true; r.wait=true; delete r.draft;
-      record(db,r,'Payment promise logged · recheck Sep 26');
-    } else if(action==='route'&&!r.escalated){
-      r.owner='Finance'; r.escalated=true; delete r.draft; delete r.wait;
-      record(db,r,'Routed to Finance · reminders paused');
-    } else if(!r.dispute&&!r.wait&&!r.escalated&&action==='approve'&&value.trim()){
-      r.wait=true; r.approved=value.trim(); delete r.draft;
-      record(db,r,'Reminder approved locally · recheck Sep 26');
-    } else return false;
-  } else if(r.kind===1) {
-    if(action==='check'&&!r.monthly&&Number.isInteger(value)&&value>=0&&value<evidence.length){
-      r.checks[value]=!r.checks[value];
-      record(db,r,evidence[value]+(r.checks[value]?' verified':' reopened'));
-    } else if(action==='sign'&&r.checks.every(Boolean)) finish(db,r,r.monthly?'Check-in logged · next Oct 24':'Launch approved · review Oct 24');
-    else return false;
-  } else if(r.kind===2&&action==='select'&&offers[value]&&eligible(r,value)){
-    r.choice=value; finish(db,r,offers[value][0]+' recommended · '+money(cost(r,value))+'/mo');
-  } else if(r.kind===3&&action==='fix'){
-    r.current=r.value; finish(db,r,r.field+' updated to '+r.value);
-  } else return false;
-  return true;
-}
-if(typeof module!=='undefined') module.exports={sample,summary,runCheck,apply,cost,eligible,nextStep};
+if(typeof module!=='undefined')module.exports={contract,offers,initial,quote,best,supply,forecast,
+  residential,invoice,ready,current,transition,demand,matchesReceipt};

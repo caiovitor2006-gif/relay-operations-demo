@@ -1,69 +1,134 @@
-
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {sample,summary,runCheck,apply,cost,eligible,nextStep}=require('./dist/model.js');
+const {initial,transition,quote,supply,best,demand,forecast,residential,invoice,ready,current,matchesReceipt}=require('./dist/model.js');
 
-test('Dashboard totals match the records',()=>{
- const s=summary(sample());
- assert.deepEqual(s.counts,[5,3,2,2]);
- assert.equal(s.total,18240);
- assert.equal(s.qty,7000);
- assert.equal(s.urgent,4);
+function run(s,...steps){
+  for(const item of steps){
+    const [action,value]=Array.isArray(item)?item:[item];
+    assert.equal(transition(s,action,value),true,`Failed at ${action}`);
+  }
+  return s;
+}
+function reject(s,action,value){
+  const before=JSON.stringify(s);
+  assert.equal(transition(s,action,value),false,action);
+  assert.equal(JSON.stringify(s),before);
+}
+const procure=['order','delivery','replace'];
+const partner=['hold','patch',['check',0],['check',1],['check',2],'release'];
+const bill=['launch',['credit',2000],'issue','promise',['settle','TX-918']];
+test('The reserve is part of the gap, never added twice',()=>{
+  const s=initial();
+  assert.equal(demand(s),62000);
+  assert.equal(supply(s).gap,12000);
+  assert.equal(current(s),1);
 });
-test('Repeated checks skip disputed invoices and preserve edits',()=>{
- const db=sample(), [r,,,dispute]=db.records;
- assert.match(runCheck(db),/^4 new drafts/);
- r.draft='Reviewed by operator';
- assert.match(runCheck(db),/^0 new drafts · 4 already prepared · 1 on hold/);
- assert.equal(r.draft,'Reviewed by operator');
- assert.equal(dispute.draft,undefined);
- assert.equal(apply(db,dispute,'approve','test'),false);
- assert.ok(apply(db,dispute,'route'));
- assert.equal(dispute.owner,'Finance');
- assert.equal(summary(db).total,18240);
- assert.equal(apply(db,dispute,'route'),false);
+test('Possible deals change the outlook without inflating the approved order',()=>{
+  const s=initial();
+  assert.equal(forecast(s,0,'Maximum'),47000);
+  assert.equal(forecast(s,14,'Weighted'),62000);
+  assert.equal(forecast(s,30,'Weighted'),65000);
+  assert.equal(forecast(s,60,'Weighted'),69000);
+  assert.equal(forecast(s,90,'Weighted'),72000);
+  assert.equal(forecast(s,90,'Maximum'),84000);
+  assert.equal(forecast(s,90,'Signed'),62000);
+  assert.equal(quote(s).need,12000);
 });
-test('A promise pauses reminders without reducing the outstanding amount',()=>{
- const db=sample(),r=db.records[0];
- runCheck(db);
- assert.ok(apply(db,r,'promise'));
- assert.equal(summary(db).total,18240);
- assert.match(nextStep(r),/Sep 26/);
- assert.match(runCheck(db),/2 on hold/);
- assert.equal(r.draft,undefined);
- assert.ok(apply(db,r,'paid'));
- assert.equal(summary(db).total,11760);
- assert.equal(apply(db,r,'paid'),false);
- assert.match(runCheck(db),/^0 new drafts/);
+test('Choose by usable delivery and deadline, not unit price alone',()=>{
+  const s=initial();
+  assert.equal(best(s),1);
+  assert.equal(quote(s,0).monthly,5250);
+  assert.equal(quote(s,1).monthly,5125);
+  assert.ok(quote(s,2).monthly<quote(s,1).monthly);
+  reject(s,'quote',2);
+  reject(s,'quote',5);
+  reject(s,'reserve',-1);
 });
-test('Blank drafts cannot be approved and approved drafts are held',()=>{
- const db=sample(),r=db.records[0];
- assert.equal(apply(db,r,'approve','  '),false);
- assert.ok(apply(db,r,'approve','Local review'));
- assert.equal(r.approved,'Local review');
- runCheck(db);
- assert.equal(r.draft,undefined);
+test('Unverified delivery stays outside the available pool',()=>{
+  const s=run(initial(),'order');
+  assert.equal(supply(s).available,50000);
+  reject(s,'reserve',3000);
+  reject(s,'quote',0);
+  reject(s,'order');
+  run(s,'delivery');
+  assert.equal(supply(s).gap,200);
+  reject(s,'hold');
+  run(s,'replace');
+  assert.equal(supply(s).available,62000);
+  assert.equal(quote(s).monthly,5125);
+  reject(s,'replace');
 });
-test('SDK approval requires all four checks',()=>{
- const db=sample(),r=db.records[1];
- assert.equal(apply(db,r,'sign'),false);
- assert.ok(apply(db,r,'check',2));
- assert.ok(apply(db,r,'sign'));
- assert.match(nextStep(r),/Oct 24/);
+test('An observed device is not automatically eligible',()=>{
+  const s=run(initial(),...procure);
+  assert.equal(residential(s).lost,138800);
+  assert.equal(residential(s).gap,118000);
+  run(s,'hold','patch');
+  assert.equal(residential(s).observed,173400);
+  assert.equal(residential(s).counted,0);
+  reject(s,'release');
+  reject(s,'launch');
+  run(s,['check',0],['check',1],['check',2],['check',2]);
+  reject(s,'release');
+  run(s,['check',2],'release');
+  assert.equal(residential(s).available,415400);
+  assert.equal(ready(s),true);
+  reject(s,'check',1);
 });
-test('An offer that misses the deadline cannot be chosen',()=>{
- const db=sample(),r=db.records[2];
- assert.equal(eligible(r,0),false);
- assert.equal(apply(db,r,'select',0),false);
- assert.equal(cost(r,1),2100);
- assert.ok(apply(db,r,'select',1));
- assert.equal(summary(db).qty,2000);
+test('The shared launch depends on both completed reviews',()=>{
+  const s=initial();
+  for(const action of ['hold','release','launch','issue','settle'])reject(s,action);
+  run(s,...procure);
+  reject(s,'launch');
+  run(s,...partner,'launch');
+  assert.ok(s.history.some(e=>e.date==='Oct 30'));
+  reject(s,'launch');
 });
-test('Sales correction is recorded once',()=>{
- const db=sample(),r=db.records[4];
- assert.ok(apply(db,r,'fix'));
- assert.equal(r.current,'$2,000');
- assert.equal(apply(db,r,'fix'),false);
- assert.equal(db.log.length,1);
+test('Rollover covers exactly the correct usage band',()=>{
+  const v=invoice();
+  assert.equal(v.usage,11500);
+  assert.equal(v.original,61500);
+  assert.equal(v.corrected,57000);
+  assert.equal(v.unused,500);
+  assert.equal(v.variance,4500);
+  assert.equal(invoice(9000).variance,0);
+  assert.equal(invoice(12000).over,0);
+  assert.equal(invoice(12500).corrected,58500);
 });
-
+test('Unsupported credits never release the invoice',()=>{
+  const s=run(initial(),...procure,...partner,'launch');
+  for(const value of [0,1500,2001,NaN])reject(s,'credit',value);
+  reject(s,'issue');
+  run(s,['credit',2000]);
+  reject(s,'credit',2000);
+});
+test('A promise or a receipt with the same amount cannot close the wrong invoice',()=>{
+  const s=run(initial(),...procure,...partner,...bill.slice(0,3));
+  reject(s,'settle','TX-918');
+  run(s,'promise');
+  for(const tx of ['TX-917','TX-919','',undefined]){
+    assert.equal(matchesReceipt(tx),false);
+    reject(s,'settle',tx);
+  }
+  run(s,['settle','TX-918']);
+  reject(s,'settle','TX-918');
+  assert.equal(current(s),4);
+  assert.equal(s.history.length,17);
+  assert.equal(s.history.filter(e=>e.date==='Oct 30').length,1);
+});
+for(const reserve of [3000,5000,7000]){
+  for(const vendor of [0,1]){
+    test(`Full workflow with reserve ${reserve}, quote ${vendor+1} and reload`,()=>{
+      const s=initial();
+      if(reserve!==s.reserve)run(s,['reserve',reserve]);
+      if(vendor!==s.quote)run(s,['quote',vendor]);
+      assert.equal(quote(s).quantity%100,0);
+      assert.ok(quote(s).expected>=quote(s).need);
+      run(s,...procure,...partner);
+      const restored=JSON.parse(JSON.stringify(s));
+      run(restored,...bill);
+      assert.equal(current(restored),4);
+      assert.equal(supply(restored).gap,0);
+      assert.equal(restored.history.at(0).step,restored.history.length);
+    });
+  }
+}

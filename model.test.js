@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {initial,transition,quote,supply,best,demand,forecast,residential,invoice,ready,current,matchesReceipt}=require('./dist/model.js');
+const {initial,transition,quote,supply,best,demand,forecast,residential,invoice,ready,current,matchesReceipt}=require('./dist/v2/model.js');
 
 function run(s,...steps){
   for(const item of steps){

@@ -1,6 +1,6 @@
 # Relay V2 · Network operations
 
-[**Open the interactive case**](https://relay-ops-demo-cv.greatgame256.chatgpt.site/) · [Download for offline use](https://github.com/caiovitor2006-gif/relay-operations-demo/archive/refs/heads/main.zip) · [Browse V1](https://github.com/caiovitor2006-gif/relay-operations-demo/tree/806de3ca0af0b2283c7e509d76410ea4ca460e10)
+[**Open the interactive case**](https://relay-ops-demo-cv.greatgame256.chatgpt.site/?v=2) · [Download for offline use](https://github.com/caiovitor2006-gif/relay-operations-demo/archive/refs/heads/main.zip) · [Browse V1](https://github.com/caiovitor2006-gif/relay-operations-demo/tree/806de3ca0af0b2283c7e509d76410ea4ca460e10)
 
 **Can we launch a customer on October 1 and bill them correctly?** Relay follows a fictional US expansion from the first capacity request to the final bank receipt. You make the decisions for one contract across Procurement, Partnerships and Finance.
 
@@ -69,7 +69,7 @@ Run the business-rule checks from the repository root with Node.js 20 or newer.
 node --test model.test.js
 ```
 
-[Scenario and rules](dist/model.js) · [Interface](dist/app.js) · [Tests](model.test.js)
+[Scenario and rules](dist/v2/model.js) · [Interface](dist/v2/app.js) · [Tests](model.test.js)
 
 All actions are simulated locally. No live AI model, customer data, purchase, email, billing or banking system is connected. The local log is a walkthrough aid. A production pilot would need authoritative records, role-based approvals, access controls and durable event history. I would first compare proposed orders and billing exceptions with actual team decisions in a read-only pilot.
 
